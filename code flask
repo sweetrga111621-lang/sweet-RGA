@@ -1,0 +1,209 @@
+from flask import Flask, request, session, redirect, render_template_string
+import gspread
+from oauth2client.service_account import ServiceAccountCredentials
+from datetime import datetime
+
+app = Flask(__name__)
+app.secret_key = "secret_sweet_rga"
+
+# -------------------- ARTICLES --------------------
+articles = {
+    # Sucré
+    "briwatte_louz": {"nom": "Briwatte louz", "prix": 150, "type": "kg", "sous_categorie": "Sucré"},
+    "chbakia_bledia": {"nom": "Chbakia bledia", "prix": 90, "type": "kg", "sous_categorie": "Sucré"},
+    "chbakia_normal": {"nom": "Chbakia normal", "prix": 60, "type": "kg", "sous_categorie": "Sucré"},
+    "slou": {"nom": "Slou", "prix": 150, "type": "kg", "sous_categorie": "Sucré"},
+    # Salé - Pistillas
+    "pistilla_poulet": {"nom": "Pistillas Poulet", "prix": 15, "type": "pcs", "sous_categorie": "Pistillas"},
+    "pistilla_poisson": {"nom": "Pistillas Poisson", "prix": 25, "type": "pcs", "sous_categorie": "Pistillas"},
+    # Salé - Briwatte
+    "briwatte_vermicelle": {"nom": "Briwatte Vermicelle & Kefta", "prix": 10, "type": "pcs", "sous_categorie": "Briwatte"},
+    "briwatte_fromage": {"nom": "Briwatte Fromage & Légumes", "prix": 8, "type": "pcs", "sous_categorie": "Briwatte"},
+    "briwatte_epinard": {"nom": "Briwatte Épinard Poulet & Fromage", "prix": 12, "type": "pcs", "sous_categorie": "Briwatte"},
+    # Salé - Nems
+    "nems_legumes": {"nom": "Nems Légumes", "prix": 8, "type": "pcs", "sous_categorie": "Nems"},
+    "nems_poisson": {"nom": "Nems Poisson", "prix": 15, "type": "pcs", "sous_categorie": "Nems"},
+    # Autre
+    "pizza": {"nom": "Pizza", "prix": 7, "type": "pcs", "sous_categorie": "Autre"},
+    "kiche": {"nom": "Kiche", "prix": 8, "type": "pcs", "sous_categorie": "Autre"},
+}
+
+# -------------------- GOOGLE SHEET --------------------
+SCOPE = SCOPE = SCOPE = ["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"]
+CREDS_JSON = "sweet-rga-20d3e0dbe556.json"  # ton fichier JSON ici
+SHEET_NAME = "Commande ramadan"
+
+credentials = ServiceAccountCredentials.from_json_keyfile_name(CREDS_JSON, SCOPE)
+gc = gspread.authorize(credentials)
+sheet = gc.open(SHEET_NAME).sheet1
+
+# -------------------- PAGE PRODUITS --------------------
+@app.route("/", methods=["GET","POST"])
+def accueil():
+    session.setdefault("panier", {})
+    panier_count = sum(session.get("panier", {}).values())
+    sous_categorie = request.args.get("sous_categorie", "")
+    html = """
+    <html>
+    <head>
+        <title>Sweet RGA</title>
+        <style>
+            body { font-family: Arial; background: linear-gradient(to bottom,#0f2027,#203a43,#2c5364); color:white; text-align:center;}
+            .card { background: rgba(255,255,255,0.1); padding:20px; margin:20px auto; width:50%; border-radius:15px; border:1px solid gold;}
+            h2,h3 { color: gold;}
+            button { padding:10px 20px; font-size:18px; background: gold; border:none; border-radius:8px; cursor:pointer;}
+            button:hover { background: orange;}
+            input { padding:5px; font-size:16px; width:60px; text-align:center;}
+        </style>
+    </head>
+    <body>
+        <h1>🌙 Sweet RGA 🌙</h1>
+        <p>Adresse: <a href="https://maps.app.goo.gl/U4JHVwUHCuvo6Fap8" target="_blank" style="color:gold;">Voir sur Google Maps</a></p>
+        <p>Contact: <a href="https://wa.me/0661435432" style="color:gold;">WhatsApp</a></p>
+        <p>🛒 Panier ({panier_count})</p>
+
+        <form method="GET">
+            <label>Sélectionnez une sous-catégorie :</label>
+            <select name="sous_categorie" onchange="this.form.submit()">
+                <option value="">-- Toutes --</option>
+                <option value="Sucré" {"selected" if sous_categorie=="Sucré" else ""}>Sucré</option>
+                <option value="Pistillas" {"selected" if sous_categorie=="Pistillas" else ""}>Pistillas</option>
+                <option value="Briwatte" {"selected" if sous_categorie=="Briwatte" else ""}>Briwatte</option>
+                <option value="Nems" {"selected" if sous_categorie=="Nems" else ""}>Nems</option>
+                <option value="Autre" {"selected" if sous_categorie=="Autre" else ""}>Autre</option>
+            </select>
+        </form>
+    """
+
+    for key, article in articles.items():
+        if sous_categorie and article["sous_categorie"] != sous_categorie:
+            continue
+        html += f"""
+        <div class="card">
+            <h3>{article['nom']}</h3>
+            <p>Prix: {article['prix']} DH {'/ kg' if article['type']=='kg' else '/ pcs'}</p>
+            <form method="POST" action="/ajouter">
+                <input type="hidden" name="article" value="{key}">
+                <input type="number" name="quantite" value="1" min="1">
+                <br><br>
+                <button type="submit">Ajouter au panier</button>
+            </form>
+        </div>
+        """
+    html += '<br><a href="/panier"><button>Voir le panier</button></a>'
+    html += "</body></html>"
+    return render_template_string(html)
+
+# -------------------- AJOUT AU PANIER --------------------
+@app.route("/ajouter", methods=["POST"])
+def ajouter():
+    article = request.form.get("article")
+    quantite = int(request.form.get("quantite"))
+    panier = session.get("panier", {})
+    if article in panier:
+        panier[article] += quantite
+    else:
+        panier[article] = quantite
+    session["panier"] = panier
+    return redirect("/")
+
+# -------------------- PANIER --------------------
+@app.route("/panier", methods=["GET","POST"])
+def panier():
+    panier = session.get("panier", {})
+    total = 0
+    html = """
+    <html>
+    <head>
+        <title>Panier Sweet RGA</title>
+        <style>
+            body { font-family: Arial; background: linear-gradient(to bottom,#0f2027,#203a43,#2c5364); color:white; text-align:center;}
+            .card { background: rgba(255,255,255,0.1); padding:20px; margin:20px auto; width:50%; border-radius:15px; border:1px solid gold;}
+            button { padding:10px 20px; font-size:18px; background: gold; border:none; border-radius:8px; cursor:pointer; margin:5px;}
+            button:hover { background: orange;}
+            h2,h3 { color: gold;}
+        </style>
+    </head>
+    <body>
+        <h1>🛒 Votre Panier</h1>
+    """
+    if panier:
+        for key, quantite in panier.items():
+            prix = articles[key]["prix"]
+            sous_total = prix * quantite
+            total += sous_total
+            html += f"""
+            <div class="card">
+                <h3>{articles[key]['nom']}</h3>
+                <p>Quantité : {quantite}</p>
+                <p>Sous-total : {sous_total} DH</p>
+            </div>
+            """
+        html += f"<h2>Total : {total} DH</h2>"
+        html += '<a href="/confirmer"><button>✅ Confirmer la commande</button></a>'
+    else:
+        html += "<p>Votre panier est vide.</p>"
+
+    html += '<br><a href="/"><button>Retour aux produits</button></a>'
+    html += "</body></html>"
+    return html
+
+# -------------------- FORMULAIRE CONFIRMATION --------------------
+@app.route("/confirmer", methods=["GET","POST"])
+def confirmer():
+    panier = session.get("panier", {})
+    if not panier:
+        return redirect("/")
+
+    if request.method == "POST":
+        nom = request.form.get("nom")
+        telephone = request.form.get("telephone")
+        ville = request.form.get("ville")
+
+        # Envoi dans Google Sheet
+        for key, quantite in panier.items():
+            prix = articles[key]["prix"]
+            total_article = prix * quantite
+            sheet.append_row([
+                nom,
+                telephone,
+                ville,
+                articles[key]["sous_categorie"],
+                articles[key]["nom"],
+                quantite,
+                prix,
+                total_article,
+                "",  # Total commande, on peut calculer plus tard
+                datetime.now().strftime("%d/%m/%Y %H:%M")
+            ])
+        session["panier"] = {}
+        return "<h1>✅ Commande envoyée !</h1><a href='/'><button>Retour à l'accueil</button></a>"
+
+    # Formulaire GET
+    html = """
+    <html>
+    <head>
+        <title>Confirmation Commande</title>
+        <style>
+            body { font-family: Arial; background: linear-gradient(to bottom,#0f2027,#203a43,#2c5364); color:white; text-align:center;}
+            input, select { padding:10px; font-size:16px; margin:5px; width:250px;}
+            button { padding:10px 20px; font-size:18px; background: gold; border:none; border-radius:8px; cursor:pointer; margin-top:10px;}
+            button:hover { background: orange;}
+            h1 { color: gold;}
+        </style>
+    </head>
+    <body>
+        <h1>Formulaire de confirmation</h1>
+        <form method="POST">
+            <input type="text" name="nom" placeholder="Nom / Prénom" required><br>
+            <input type="text" name="telephone" placeholder="Téléphone" required><br>
+            <select name="ville" required>
+                <option value="">-- Sélectionnez la ville --</option>
+                <option value="Rabat">Rabat</option>
+                <option value="Salé">Salé</option>
+                <option value="Kénitra">Kénitra</option>
+                <option value="Tiflet">Tiflet</option>
+                <option value="Sidi Allal El Bahraoui">Sidi Allal El Bahraoui</option>
+            </select><br>
+            <button type="submit">Confirmer la commande</button>
+        </form>
